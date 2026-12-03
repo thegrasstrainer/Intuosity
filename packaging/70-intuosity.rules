@@ -7,4 +7,5 @@
 ACTION=="bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:0000056A:000000B9", RUN+="/bin/sh -c 'chmod a+w %S%p/wacom_led/*'"
 
 # Pad buttons/ring for the logged-in user only (not keyboards). Must sort before 73-seat-late.rules.
-SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TABLET_PAD}=="1", ATTRS{idVendor}=="056a", ATTRS{idProduct}=="00b9", TAG+="uaccess"
+# The same device also starts the user's intuosity@<node>.service, which stops again on unplug.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TABLET_PAD}=="1", ATTRS{idVendor}=="056a", ATTRS{idProduct}=="00b9", TAG+="uaccess", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="intuosity@%k.service"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Intuosity
+Comment=Wacom Intuos4 pad shortcuts and key display labels
+Exec=sh -c "exec \\$HOME/.local/bin/intuosity gui"
+Icon=input-tablet
+Categories=Settings;HardwareSettings;
+Terminal=false

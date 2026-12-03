@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::{env, fs, io};
+use std::{fs, io};
 
 /// A pad control, using KDE's config numbering.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -49,7 +49,7 @@ pub const CONTROLS: [Control; 13] = [
 ];
 
 /// Qt::KeyboardModifier values, as KDE stores them for MouseButton actions.
-const MODIFIERS: [(&str, u32); 4] = [("Shift", 0x0200_0000), ("Ctrl", 0x0400_0000), ("Alt", 0x0800_0000), ("Meta", 0x1000_0000)];
+const MODIFIERS: [(&str, u32); 4] = [("Ctrl", 0x0400_0000), ("Shift", 0x0200_0000), ("Alt", 0x0800_0000), ("Meta", 0x1000_0000)];
 
 /// Turn CLI words into the action KDE stores, allowing only what KDE's Pad settings page offers
 /// for that control. `Ok(None)` means "Application defined", which KDE stores as no entry.
@@ -97,6 +97,11 @@ fn shortcut(s: &str) -> Result<String, String> {
     if key.is_empty() || key.contains(", ") || s.contains(", ") {
         return Err(format!("{s:?} is not a single shortcut like Ctrl+Shift+S"));
     }
+    // A modifier on its own (e.g. a recorded `ControlLeft`) is not a key KWin can send.
+    let k = key.to_lowercase();
+    if ["ctrl", "control", "shift", "alt", "meta", "super"].iter().any(|m| k.starts_with(m)) {
+        return Err(format!("{s:?} needs a key besides the modifiers, e.g. Ctrl+Z"));
+    }
     let mut out: Vec<&str> = Vec::new();
     for m in mods.split('+').filter(|m| !m.is_empty()) {
         out.push(canonical_modifier(m)?);
@@ -113,6 +118,11 @@ fn canonical_modifier(m: &str) -> Result<&'static str, String> {
         .ok_or_else(|| format!("unknown modifier {m:?} (use Ctrl, Shift, Alt, Meta)"))
 }
 
+/// Qt modifier flags as `Ctrl+Shift`, empty for none.
+pub fn modifier_names(flags: u32) -> String {
+    MODIFIERS.iter().filter(|(_, f)| flags & f != 0).map(|(n, _)| *n).collect::<Vec<_>>().join("+")
+}
+
 fn modifier_flags(mods: &str) -> Result<u32, String> {
     mods.split('+').try_fold(0, |acc, m| {
         let name = canonical_modifier(m)?;
@@ -122,7 +132,7 @@ fn modifier_flags(mods: &str) -> Result<u32, String> {
 
 /// KConfig list encoding: elements joined by `,` with `\` and `,` escaped.
 /// (kwriteconfig6 then adds KConfig's own string escaping, as KDE's settings page does.)
-fn encode(list: &[String]) -> String {
+pub fn encode(list: &[String]) -> String {
     list.iter().map(|e| e.replace('\\', "\\\\").replace(',', "\\,")).collect::<Vec<_>>().join(",")
 }
 
@@ -152,10 +162,58 @@ pub struct Binding {
 }
 
 pub fn config_path() -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"))
-        .join("kcminputrc")
+    crate::config::xdg_config().join("kcminputrc")
+}
+
+/// Decode a stored value into its list: first KConfig's string escapes (`\\`, `\s`, `\t`, `\n`, `\r`),
+/// then the list layer (unescaped `,` separates, `\,` and `\\` are literal).
+pub fn decode(raw: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut it = raw.chars();
+    while let Some(c) = it.next() {
+        plain.push(if c != '\\' {
+            c
+        } else {
+            match it.next() {
+                Some('s') => ' ',
+                Some('t') => '\t',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some(other) => other,
+                None => '\\',
+            }
+        });
+    }
+    let mut list = vec![String::new()];
+    let mut it = plain.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' => list.last_mut().unwrap().extend(it.next()),
+            ',' => list.push(String::new()),
+            _ => list.last_mut().unwrap().push(c),
+        }
+    }
+    list
+}
+
+/// Short human text for a stored action, for the key displays. Empty when there is nothing to show.
+pub fn describe(raw: Option<&str>) -> String {
+    let list = raw.map(decode).unwrap_or_default();
+    match list.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["Key", keys] => keys.to_string(),
+        ["MouseButton", code, ref mods @ ..] => {
+            let flags: u32 = mods.first().and_then(|m| m.parse().ok()).unwrap_or(0);
+            let button = match code {
+                "272" => "Left click",
+                "273" => "Right click",
+                "274" => "Middle click",
+                _ => "Click",
+            };
+            let mods = modifier_names(flags);
+            if mods.is_empty() { button.to_string() } else { format!("{mods}+{button}") }
+        }
+        _ => String::new(), // Disabled or application defined
+    }
 }
 
 /// Current pad bindings for `pad`. Returns an empty list if KDE has never saved any.
@@ -244,12 +302,29 @@ TabletToolPressureCurve=0.4,0.8;
     }
 
     #[test]
+    fn decodes_stored_values() {
+        assert_eq!(decode("AxisKey,[,],120"), ["AxisKey", "[", "]", "120"]);
+        assert_eq!(decode("Key,Ctrl+\\\\,"), ["Key", "Ctrl+,"]); // file text: Key,Ctrl+\\,
+        assert_eq!(decode("Key,\\sSpace"), ["Key", " Space"]);
+    }
+
+    #[test]
+    fn describes_actions_for_displays() {
+        assert_eq!(describe(Some("Key,Ctrl+Shift+S")), "Ctrl+Shift+S");
+        assert_eq!(describe(Some(&format!("MouseButton,273,{}", 0x0600_0000))), "Ctrl+Shift+Right click");
+        assert_eq!(describe(Some("Disabled")), "");
+        assert_eq!(describe(None), "");
+    }
+
+    #[test]
     fn rejects_what_kde_does_not_offer() {
         assert!(act(Control::Button(1), "scroll").is_err()); // ring-only in KDE
         assert!(act(Control::Ring(0), "key Ctrl+Z").is_err()); // buttons only
         assert!(act(Control::Ring(0), "mouse left").is_err());
         assert!(act(Control::Button(1), "key Hyper+Z").is_err());
         assert!(act(Control::Button(1), "key Ctrl+").is_err());
+        assert!(act(Control::Button(1), "key ControlLeft").is_err(), "modifier alone");
+        assert!(act(Control::Button(1), "key Ctrl+Shift").is_err(), "modifiers only");
         assert!(act(Control::Button(1), "mouse back").is_err());
         assert!(act(Control::Ring(0), "keys [ ] 0").is_err());
     }

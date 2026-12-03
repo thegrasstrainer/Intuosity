@@ -1,0 +1,11 @@
+# Started by udev (70-intuosity.rules) when the tablet is plugged in. %i is the pad's event node.
+# BindsTo stops it when that node disappears, i.e. on unplug. Install to ~/.config/systemd/user/.
+[Unit]
+Description=Intuosity key display labels (%i)
+BindsTo=dev-input-%i.device
+After=dev-input-%i.device
+
+[Service]
+ExecStart=%h/.local/bin/intuosity daemon
+Restart=on-failure
+RestartSec=2

@@ -1,7 +1,10 @@
+mod config;
 mod device;
+mod gui;
 mod kde;
 mod oled;
 
+use config::{Config, Label};
 use device::Tablet;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -17,7 +20,11 @@ const USAGE: &str = "usage:
   intuosity set ring-button <action>     change the ring's center button
       actions: default | disabled | key <shortcut> | mouse <left|right|middle> [<modifiers>]
   intuosity set ring <1-4> <action>      change what the ring does in that ring mode
-      actions: default | disabled | scroll | keys <up-shortcut> <down-shortcut> [<threshold>]";
+      actions: default | disabled | scroll | keys <up-shortcut> <down-shortcut> [<threshold>]
+  intuosity label <1-8> shortcut | blank | text <text> | icon <file.png>
+                                         choose what a key display shows (saved for Intuosity only)
+  intuosity gui                          open the settings window
+  intuosity daemon                       keep the key displays up to date (started by systemd on plug-in)";
 
 /// How KDE shows a control with no entry ("Application defined" in its settings page).
 const DEFAULT: &str = "(default: passed to the application)";
@@ -39,6 +46,9 @@ fn main() -> ExitCode {
             Ok(m @ 1..=4) => set(kde::Control::Ring(m - 1), action),
             _ => Err("ring mode must be 1-4".into()),
         },
+        ["label", n, ref what @ ..] => label_cmd(n, what),
+        ["daemon"] => daemon(),
+        ["gui"] => gui::run().map_err(Into::into),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -125,4 +135,82 @@ fn set(control: kde::Control, words: &[&str]) -> Res {
     let now = kde::pad_bindings(&t.pad_name)?;
     println!("{}: {}", control.label(), control.value(&now).unwrap_or(DEFAULT));
     Ok(())
+}
+
+fn label_cmd(n: &str, what: &[&str]) -> Res {
+    let n: u8 = n.parse().ok().filter(|n| (1..=8).contains(n)).ok_or("key number must be 1-8")?;
+    let label = match what {
+        ["shortcut"] => Label::Shortcut,
+        ["blank"] => Label::Blank,
+        ["text", text] => Label::Text(text.to_string()),
+        ["icon", file] => Label::Icon(std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?),
+        _ => return Err("label <1-8> shortcut | blank | text <text> | icon <file.png>".into()),
+    };
+    // Check now that it renders, so a bad label is reported here instead of in the background.
+    render_label(&label, "")?;
+    let mut cfg = Config::load()?;
+    cfg.set(n, label);
+    cfg.save()?;
+    if let Some(t) = Tablet::find() {
+        draw_labels(&t)?;
+    }
+    Ok(())
+}
+
+fn render_label(label: &Label, shortcut: &str) -> Result<oled::Image, String> {
+    match label {
+        Label::Shortcut => oled::render_text(shortcut),
+        Label::Blank => oled::render_text(""),
+        Label::Text(text) => oled::render_text(text),
+        Label::Icon(file) => oled::render_icon(&config::dir().join(file)),
+    }
+}
+
+/// Draw every key's label. Label problems are reported and shown as "?". Only a failed write
+/// to the tablet returns an error, because those are worth retrying (e.g. the udev rule not applied yet).
+fn draw_labels(t: &Tablet) -> Result<(), String> {
+    let cfg = Config::load().unwrap_or_else(|e| {
+        eprintln!("{e}; showing shortcuts instead");
+        Config::default()
+    });
+    let bindings = kde::pad_bindings(&t.pad_name).map_err(|e| e.to_string())?;
+    for key in 1..=8u8 {
+        let shortcut = kde::describe(kde::Control::Button(key).value(&bindings));
+        let img = render_label(&cfg.label(key), &shortcut).unwrap_or_else(|e| {
+            eprintln!("key {key}: {e}");
+            oled::render_text("?").expect("? always fits")
+        });
+        oled::write(&t.led_dir(), key - 1, &img).map_err(|e| format!("key display {}: {e}; {NEED_RULE}", key - 1))?;
+    }
+    Ok(())
+}
+
+/// Redraw whenever KDE's Pad settings or Intuosity's labels change, and exit when the tablet is gone.
+fn daemon() -> Res {
+    let mtime = |p: std::path::PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut drawn = None;
+    let mut last_error = String::new();
+    loop {
+        let Some(t) = Tablet::find() else {
+            println!("tablet disconnected, exiting");
+            return Ok(());
+        };
+        let stamp = Some((mtime(kde::config_path()), mtime(config::path())));
+        if drawn != stamp {
+            match draw_labels(&t) {
+                Ok(()) => {
+                    println!("labels drawn");
+                    drawn = stamp;
+                    last_error.clear();
+                }
+                Err(e) if e != last_error => {
+                    eprintln!("{e} (retrying)");
+                    last_error = e;
+                }
+                Err(_) => {}
+            }
+        }
+        // shortcut: polls file times once a second; switch to inotify/D-Bus if this ever matters.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }

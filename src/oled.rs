@@ -12,43 +12,75 @@ const GLYPH: usize = 8;
 /// Row-major, one 4-bit grey level (0..=15) per pixel.
 pub type Image = [[u8; W]; H];
 
-/// Draw `text` as large as fits: word-wrapped (also after `+`), each line centered, the whole
-/// block centered by its inked pixels. Returns an error instead of ever cutting text off.
+/// Character cell sizes in px. In-between sizes let common labels fit on one line
+/// (10 px: 6 characters such as `Ctrl+Z`; 12 px: 5-letter words like `Space`).
+const CELLS: [usize; 8] = [32, 24, 20, 16, 12, 10, 9, 8];
+
+/// Draw `text` word-wrapped (also after `+`), each line centered, the whole block centered by
+/// its inked pixels. Layout preference (owner's choice): words kept whole, then the fewest lines,
+/// then the largest size. Returns an error instead of ever cutting text off.
 pub fn render_text(text: &str) -> Result<Image, String> {
-    for scale in [4, 3, 2, 1] {
-        let cell = GLYPH * scale;
-        let lines = wrap(text, W / cell);
-        if lines.len() * cell <= H {
-            let mut img = [[0; W]; H];
-            let top = (H - lines.len() * cell) / 2;
-            for (row, line) in lines.iter().enumerate() {
-                let left = (W - line.chars().count() * cell) / 2;
-                for (col, ch) in line.chars().enumerate() {
-                    let glyph = BASIC_FONTS.get(ch).or(BASIC_FONTS.get('?')).unwrap();
-                    for (gy, bits) in glyph.iter().enumerate() {
-                        for gx in (0..GLYPH).filter(|gx| bits & (1 << gx) != 0) {
-                            for (dy, dx) in (0..scale).flat_map(|dy| (0..scale).map(move |dx| (dy, dx))) {
-                                img[top + row * cell + gy * scale + dy][left + col * cell + gx * scale + dx] = 15;
-                            }
+    let best = [false, true]
+        .into_iter()
+        .flat_map(|split_words| CELLS.map(move |cell| (split_words, cell)))
+        .filter_map(|(split_words, cell)| {
+            let lines = wrap(text, W / cell, split_words)?;
+            (lines.len() * cell <= H).then_some((split_words, lines, cell))
+        })
+        .min_by_key(|(split_words, lines, cell)| (*split_words, lines.len(), std::cmp::Reverse(*cell)));
+    let Some((_, lines, cell)) = best else {
+        return Err(format!("{text:?} does not fit on a key display (at most 4 lines of 8 characters)"));
+    };
+    // Glyph pixel g covers [g*cell/8, (g+1)*cell/8): nearest-neighbour scaling, also for in-between sizes.
+    let span = |g: usize| g * cell / GLYPH..(g + 1) * cell / GLYPH;
+    let mut img = [[0; W]; H];
+    let top = (H - lines.len() * cell) / 2;
+    for (row, line) in lines.iter().enumerate() {
+        let left = (W - line.chars().count() * cell) / 2;
+        for (col, ch) in line.chars().enumerate() {
+            let glyph = BASIC_FONTS.get(ch).or(BASIC_FONTS.get('?')).unwrap();
+            for (gy, bits) in glyph.iter().enumerate() {
+                for gx in (0..GLYPH).filter(|gx| bits & (1 << gx) != 0) {
+                    for y in span(gy) {
+                        for x in span(gx) {
+                            img[top + row * cell + y][left + col * cell + x] = 15;
                         }
                     }
                 }
             }
-            return Ok(center(&img));
         }
     }
-    Err(format!("{text:?} does not fit on a key display (at most 4 lines of 8 characters)"))
+    Ok(center(&img))
+}
+
+/// Scale a PNG to fit the display (keeping its aspect ratio) and center it. Light pixels light up,
+/// and transparent areas stay dark, so a white-on-transparent icon looks best.
+pub fn render_icon(path: &Path) -> Result<Image, String> {
+    let icon = image::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .resize(W as u32, H as u32, image::imageops::FilterType::Triangle)
+        .to_luma_alpha8();
+    let (left, top) = ((W - icon.width() as usize) / 2, (H - icon.height() as usize) / 2);
+    let mut img = [[0; W]; H];
+    for (x, y, px) in icon.enumerate_pixels() {
+        let [luma, alpha] = px.0;
+        img[top + y as usize][left + x as usize] = ((luma as u16 * alpha as u16 / 255) >> 4) as u8;
+    }
+    Ok(img)
 }
 
 /// Greedy word wrap to `cols` characters. Breaks after `+` so `Ctrl+Shift+S` splits as
-/// `Ctrl+` / `Shift+S`. Words longer than a line are split hard.
-fn wrap(text: &str, cols: usize) -> Vec<String> {
+/// `Ctrl+` / `Shift+S`. A piece longer than a line is split hard if `split_words`, else `None`.
+fn wrap(text: &str, cols: usize, split_words: bool) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     let mut cur = String::new();
     for word in text.split_whitespace() {
         let mut new_word = true;
         for seg in word.split_inclusive('+') {
             let chars: Vec<char> = seg.chars().collect();
+            if chars.len() > cols && !split_words {
+                return None;
+            }
             for piece in chars.chunks(cols) {
                 let sep = if new_word && !cur.is_empty() { " " } else { "" };
                 if cur.chars().count() + sep.len() + piece.len() > cols {
@@ -64,7 +96,7 @@ fn wrap(text: &str, cols: usize) -> Vec<String> {
     if !cur.is_empty() {
         lines.push(cur);
     }
-    lines
+    Some(lines)
 }
 
 /// Move the inked pixels so their bounding box sits in the middle of the display.
@@ -131,10 +163,11 @@ mod tests {
 
     #[test]
     fn wraps_shortcuts_after_plus() {
-        assert_eq!(wrap("Ctrl+Shift+S", 8), ["Ctrl+", "Shift+S"]);
-        assert_eq!(wrap("Save As", 8), ["Save As"]);
-        assert_eq!(wrap("Brush size", 8), ["Brush", "size"]);
-        assert_eq!(wrap("ABCDEFGHIJ", 8), ["ABCDEFGH", "IJ"]);
+        assert_eq!(wrap("Ctrl+Shift+S", 8, false).unwrap(), ["Ctrl+", "Shift+S"]);
+        assert_eq!(wrap("Save As", 8, false).unwrap(), ["Save As"]);
+        assert_eq!(wrap("Brush size", 8, false).unwrap(), ["Brush", "size"]);
+        assert_eq!(wrap("Space", 4, false), None, "never split a word when not allowed");
+        assert_eq!(wrap("ABCDEFGHIJ", 8, true).unwrap(), ["ABCDEFGH", "IJ"]);
     }
 
     #[test]
@@ -142,6 +175,30 @@ mod tests {
         for label in ["B", "Undo", "Ctrl+Z", "Ctrl+Shift+S", "Brush size up", "0", "7"] {
             assert_centered(&render_text(label).unwrap());
         }
+    }
+
+    #[test]
+    fn words_stay_whole_when_any_size_fits() {
+        // 5 letters at 12px = 60px wide: one line, taller than the 8px fallback
+        for word in ["Space", "Brush"] {
+            let (_, _, y0, y1) = bbox(&render_text(word).unwrap());
+            let height = y1 - y0 + 1;
+            assert!((9..=12).contains(&height), "{word} should be one line at 1.5x, got {height}px");
+        }
+    }
+
+    fn line_count(img: &Image) -> usize {
+        // count runs of lit rows separated by fully dark rows
+        let lit: Vec<bool> = img.iter().map(|r| r.iter().any(|&p| p != 0)).collect();
+        lit.windows(2).filter(|w| !w[0] && w[1]).count() + lit[0] as usize
+    }
+
+    #[test]
+    fn prefers_one_line_for_short_shortcuts() {
+        for s in ["Ctrl+Z", "Ctrl+S", "Alt+F4", "Meta+E", "Space", "Undo", "Ctrl+Z!"] {
+            assert_eq!(line_count(&render_text(s).unwrap()), 1, "{s}");
+        }
+        assert_eq!(line_count(&render_text("Ctrl+Shift+S").unwrap()), 2);
     }
 
     #[test]
@@ -160,6 +217,21 @@ mod tests {
         // 'L' has its stem on the left, so the lit pixels lean left within the glyph cell.
         let g = BASIC_FONTS.get('L').unwrap();
         assert!(g.iter().all(|row| *row == 0 || row & 0b11 != 0));
+    }
+
+    #[test]
+    fn icons_are_scaled_to_fit_and_centered() {
+        let path = std::env::temp_dir().join(format!("intuosity-test-{}.png", std::process::id()));
+        // A tall 10x40 white icon must shrink to fit the 32px height and sit centered horizontally.
+        image::GrayImage::from_pixel(10, 40, image::Luma([255])).save(&path).unwrap();
+        let img = render_icon(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        let (x0, x1, y0, y1) = bbox(&img);
+        assert_eq!((y0, y1), (0, H - 1));
+        assert!(x1 - x0 < 9);
+        assert_centered(&img);
+        assert_eq!(img[16][32], 15);
+        assert!(render_icon(Path::new("/nonexistent.png")).is_err());
     }
 
     #[test]

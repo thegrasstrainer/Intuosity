@@ -26,11 +26,31 @@ Install Rust from <https://rustup.rs>, then a linker if `cc --version` fails:
 
 | Distro | Linker |
 |---|---|
-| Fedora Kinoite / Silverblue | usually already present; otherwise build inside a toolbox (`toolbox create && toolbox enter && sudo dnf install gcc`). The finished program runs on the host. |
+| Fedora Kinoite / Silverblue (rpm-ostree) | see [below](#fedora-kinoite--silverblue-rpm-ostree) |
 | Fedora Workstation / KDE spin | `sudo dnf install gcc` |
 | Debian, Ubuntu, Kubuntu, KDE neon | `sudo apt install build-essential` |
 | Arch, EndeavourOS, Manjaro | `sudo pacman -S --needed base-devel` |
 | openSUSE Tumbleweed | `sudo zypper install gcc` |
+
+#### Fedora Kinoite / Silverblue (rpm-ostree)
+On Fedora's atomic desktops the system is image-based, so packages are layered with `rpm-ostree`.
+`gcc` is the only package Intuosity needs, and many installs already have it. Check first:
+```bash
+cc --version
+```
+If that fails, layer `gcc` and reboot into the new deployment:
+```bash
+rpm-ostree install gcc
+systemctl reboot
+```
+If you'd rather not layer packages, build inside a toolbox instead. The finished program still runs on the host:
+```bash
+toolbox create && toolbox enter
+sudo dnf install gcc
+```
+All the other steps below work the same on Kinoite. `cargo install` writes to your home folder, and `/etc`
+(for the udev rule in step 4) is writable on atomic desktops. Install Rust with rustup as usual. Don't
+layer Fedora's `rust`/`cargo` packages for this.
 
 **2. Build and install the program** to `~/.local/bin`:
 ```bash
@@ -53,13 +73,20 @@ sudo cp packaging/70-intuosity.rules /etc/udev/rules.d/
 sudo udevadm control --reload
 ```
 
-**5. Optional: add Intuosity to your app menu.**
+**5. Optional: copy the bundled icons** (see [Icons](#icons)) to a lasting place. Labels refer to
+an icon by its location, so this keeps them working even if you delete the downloaded folder:
+```bash
+mkdir -p ~/.config/intuosity
+cp -r icons ~/.config/intuosity/
+```
+
+**6. Optional: add Intuosity to your app menu.**
 ```bash
 mkdir -p ~/.local/share/applications
 cp packaging/intuosity.desktop ~/.local/share/applications/
 ```
 
-**6. Unplug the tablet and plug it back in.** The key displays now show your shortcuts.
+**7. Unplug the tablet and plug it back in.** The key displays now show your shortcuts.
 
 ### Check that it works
 ```bash
@@ -121,6 +148,18 @@ intuosity label 2 shortcut            # back to showing the KDE shortcut
 ```
 Labels are saved in `~/.config/intuosity/config.toml` and are never written to KDE's settings.
 
+### Icons
+The `icons/` folder has 20 of [Krita](https://krita.org)'s tool icons, downloaded from the
+[Krita Scripting School icon library](https://scripting.krita.org/icon-library), ready for the key displays: brush,
+pen, eraser, fill, colour picker, text, line, curve, move, transform, crop, pan, zoom, selection tools,
+save and save-as. Choose one with **Browse…** in the settings window, or:
+```bash
+intuosity label 1 icon ~/.config/intuosity/icons/light_krita_tool_freehand.png
+```
+Any PNG works. It's scaled to fit the 64×32 display and drawn as its shape, so dark and light icons both
+show. The Krita icons are by Timothée Giet, Andrei Rudenko, Uri Herrera and other Krita contributors,
+under CC BY-SA 4.0 or GPL-3.0. See [`icons/LICENSE.md`](icons/LICENSE.md) for each icon.
+
 ### Change pad shortcuts
 Changes are saved to KDE's own Pad settings and take effect immediately. System Settings shows
 them too. Only the actions KDE's Pad page offers are accepted.
@@ -136,4 +175,4 @@ KDE's System Settings numbers the buttons differently: key 1 is "Pad button 2" t
 center button is "Pad button 1". `intuosity status` shows both names.
 
 ## License
-GPL-3.0. See `LICENSE`.
+GPL-3.0. See `LICENSE`. The bundled icons keep their own licences; see `icons/LICENSE.md`.

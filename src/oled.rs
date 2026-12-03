@@ -271,6 +271,19 @@ mod tests {
     }
 
     #[test]
+    fn bundled_icons_render() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons");
+        let mut count = 0;
+        for entry in fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")) {
+            let img = render_icon(&entry.path()).unwrap_or_else(|e| panic!("{e}"));
+            let lit = img.iter().flatten().filter(|&&p| p >= 8).count();
+            assert!(lit > 40, "{} draws almost nothing ({lit} lit pixels)", entry.path().display());
+            count += 1;
+        }
+        assert!(count >= 20, "expected the bundled Krita icons in icons/");
+    }
+
+    #[test]
     fn flip_moves_pixels() {
         let mut img = [[0; W]; H];
         img[1][2] = 9;

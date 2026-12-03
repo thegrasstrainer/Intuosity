@@ -6,6 +6,8 @@ use crate::device::Tablet;
 use crate::kde::{self, Control};
 use crate::oled;
 use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
+use std::path::PathBuf;
+use std::sync::mpsc;
 
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -45,6 +47,8 @@ struct App {
     recording: Option<(usize, usize)>,
     meta_held: bool,
     status: String,
+    /// open file dialog: which row asked, and where its answer arrives (`None` = cancelled)
+    picker: Option<(usize, mpsc::Receiver<Option<PathBuf>>)>,
 }
 
 impl App {
@@ -75,7 +79,7 @@ impl App {
                 row
             })
             .collect();
-        App { tablet, rows, recording: None, meta_held: false, status }
+        App { tablet, rows, recording: None, meta_held: false, status, picker: None }
     }
 
     fn apply(&mut self) {
@@ -235,6 +239,19 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Record a shortcut: modifier keys arrive as their own key events, so skip them and take
         // the first real key. egui has no Meta modifier on Linux, so track the Super key ourselves.
+        // A file dialog answered: put the chosen icon into its row.
+        if let Some((i, rx)) = &self.picker {
+            match rx.try_recv() {
+                Ok(choice) => {
+                    if let (Some(path), Some(l)) = (choice, self.rows[*i].label.as_mut()) {
+                        l.icon = path.display().to_string();
+                    }
+                    self.picker = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.picker = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         let events = ui.input(|i| i.events.clone());
         for e in events {
             let egui::Event::Key { key, pressed, repeat, modifiers, .. } = e else { continue };
@@ -292,7 +309,7 @@ impl eframe::App for App {
 
 impl App {
     fn row_ui(&mut self, ui: &mut egui::Ui, i: usize) {
-        let App { rows, recording, .. } = self;
+        let App { rows, recording, picker, .. } = self;
         let row = &mut rows[i];
         let ring = matches!(row.control, Control::Ring(_));
         ui.label(row.control.label());
@@ -369,7 +386,12 @@ impl App {
                             ui.add(egui::TextEdit::singleline(&mut l.text).hint_text("label text").desired_width(200.0));
                         }
                         "icon" => {
-                            ui.add(egui::TextEdit::singleline(&mut l.icon).hint_text("/path/to/icon.png").desired_width(200.0));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut l.icon).hint_text("/path/to/icon.png").desired_width(200.0));
+                                if ui.add_enabled(picker.is_none(), egui::Button::new("Browse…")).clicked() {
+                                    *picker = Some((i, pick_png(&l.icon, ui.ctx().clone())));
+                                }
+                            });
                         }
                         _ => {}
                     }
@@ -389,6 +411,26 @@ impl App {
             }
         }
     }
+}
+
+/// Open the desktop's file dialog (KDE's, through the XDG portal) on a background thread so the
+/// window keeps drawing. The answer arrives on the returned channel.
+fn pick_png(current: &str, ctx: egui::Context) -> mpsc::Receiver<Option<PathBuf>> {
+    let start = PathBuf::from(current.trim())
+        .parent()
+        .filter(|d| d.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Choose an icon").add_filter("PNG image", &["png"]);
+        if let Some(dir) = start {
+            dialog = dialog.set_directory(dir);
+        }
+        let _ = tx.send(dialog.pick_file());
+        ctx.request_repaint();
+    });
+    rx
 }
 
 /// The edited action in KDE's stored form, for the preview text (best effort while typing).

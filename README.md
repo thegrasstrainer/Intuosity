@@ -97,7 +97,7 @@ Uninstalling leaves your KDE Pad shortcuts as they are.
 ## Settings window
 Run `intuosity gui`, or open **Intuosity** from the app menu. For each key you can:
 - pick what it does: a recorded keyboard shortcut, a mouse click, disabled, or application defined;
-- pick what its display shows: the shortcut, your own text, an icon, or nothing;
+- pick what its display shows: the shortcut, your own text, an icon (**Browse…** opens KDE's file dialog), or nothing;
 - see a live preview of the 64×32 display.
 
 The ring button and the 4 ring modes are listed too. **Apply** saves the actions to KDE's Pad settings and
@@ -115,7 +115,7 @@ By default each key shows its KDE shortcut, and it updates when you change the s
 something else per key. A key shows text or an icon, never both:
 ```bash
 intuosity label 2 text "Brush"        # your own text (up to 4 lines of 8 characters)
-intuosity label 3 icon ~/brush.png    # a PNG, scaled to fit. White on transparent looks best
+intuosity label 3 icon ~/brush.png    # a PNG, scaled to fit and drawn as its shape (any colour)
 intuosity label 4 blank
 intuosity label 2 shortcut            # back to showing the KDE shortcut
 ```

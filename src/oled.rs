@@ -53,18 +53,33 @@ pub fn render_text(text: &str) -> Result<Image, String> {
     Ok(center(&img))
 }
 
-/// Scale a PNG to fit the display (keeping its aspect ratio) and center it. Light pixels light up,
-/// and transparent areas stay dark, so a white-on-transparent icon looks best.
+/// Scale a PNG to fit the display (keeping its aspect ratio) and center it. The display can only
+/// light pixels, so the icon's *shape* is drawn whatever its colour:
+/// - with transparency: opaque parts light up (black-on-transparent and white-on-transparent both work);
+/// - fully opaque: brightness, inverted when the background (the image border) is light.
 pub fn render_icon(path: &Path) -> Result<Image, String> {
     let icon = image::open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .resize(W as u32, H as u32, image::imageops::FilterType::Triangle)
         .to_luma_alpha8();
-    let (left, top) = ((W - icon.width() as usize) / 2, (H - icon.height() as usize) / 2);
+    let (w, h) = icon.dimensions();
+    let transparent = icon.pixels().any(|p| p.0[1] < 255);
+    let border: Vec<u32> = icon
+        .enumerate_pixels()
+        .filter(|(x, y, _)| *x == 0 || *y == 0 || *x == w - 1 || *y == h - 1)
+        .map(|(_, _, p)| p.0[0] as u32)
+        .collect();
+    let light_background = !transparent && border.iter().sum::<u32>() > 127 * border.len() as u32;
+    let (left, top) = ((W - w as usize) / 2, (H - h as usize) / 2);
     let mut img = [[0; W]; H];
     for (x, y, px) in icon.enumerate_pixels() {
         let [luma, alpha] = px.0;
-        img[top + y as usize][left + x as usize] = ((luma as u16 * alpha as u16 / 255) >> 4) as u8;
+        let level = match (transparent, light_background) {
+            (true, _) => alpha,
+            (false, true) => 255 - luma,
+            (false, false) => luma,
+        };
+        img[top + y as usize][left + x as usize] = level >> 4;
     }
     Ok(img)
 }
@@ -219,13 +234,34 @@ mod tests {
         assert!(g.iter().all(|row| *row == 0 || row & 0b11 != 0));
     }
 
+    fn icon(name: &str, img: impl Into<image::DynamicImage>) -> Image {
+        let path = std::env::temp_dir().join(format!("intuosity-test-{}-{name}.png", std::process::id()));
+        img.into().save(&path).unwrap();
+        let out = render_icon(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        out
+    }
+
+    #[test]
+    fn icons_show_their_shape_whatever_the_colour() {
+        // black ink on transparent (the common downloaded-icon case) must light up
+        let black_on_clear = image::RgbaImage::from_fn(32, 32, |x, _| if x < 16 { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([0, 0, 0, 0]) });
+        let img = icon("black-clear", black_on_clear);
+        assert_eq!((img[16][20], img[16][43]), (15, 0), "ink lit, transparent part dark");
+        // black lines on an opaque white page: invert, so the lines light and the page stays dark
+        let black_on_white = image::GrayImage::from_fn(32, 32, |x, _| image::Luma([if x == 15 || x == 16 { 0 } else { 255 }]));
+        let img = icon("black-white", black_on_white);
+        assert_eq!((img[16][31], img[16][20]), (15, 0));
+        // white on black stays as it is
+        let white_on_black = image::GrayImage::from_fn(32, 32, |x, _| image::Luma([if x == 15 || x == 16 { 255 } else { 0 }]));
+        let img = icon("white-black", white_on_black);
+        assert_eq!((img[16][31], img[16][20]), (15, 0));
+    }
+
     #[test]
     fn icons_are_scaled_to_fit_and_centered() {
-        let path = std::env::temp_dir().join(format!("intuosity-test-{}.png", std::process::id()));
-        // A tall 10x40 white icon must shrink to fit the 32px height and sit centered horizontally.
-        image::GrayImage::from_pixel(10, 40, image::Luma([255])).save(&path).unwrap();
-        let img = render_icon(&path).unwrap();
-        std::fs::remove_file(&path).ok();
+        // A tall 10x40 opaque icon must shrink to fit the 32px height and sit centered horizontally.
+        let img = icon("tall", image::RgbaImage::from_pixel(10, 40, image::Rgba([0, 0, 0, 254])));
         let (x0, x1, y0, y1) = bbox(&img);
         assert_eq!((y0, y1), (0, H - 1));
         assert!(x1 - x0 < 9);

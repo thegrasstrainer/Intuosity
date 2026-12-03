@@ -4,32 +4,95 @@ Companion app for the **Wacom Intuos4 Medium** (USB PTK-640) on **KDE Plasma 6**
 pad mappings you set in *System Settings → Drawing Tablet → Pad* and shows labels on the tablet's
 8 key displays. It is not a driver. The kernel `wacom` driver and KWin still do the input handling.
 
-> Early development. A settings window is coming. For now everything is done from the command line.
+What it adds on top of what KDE already does:
+- **Labels on the 8 key displays.** By default each key shows its current shortcut and updates when you
+  change it. You can also show your own text, an icon, or nothing.
+- **A settings window and command line** for the Pad shortcuts. Changes are saved into KDE's own Pad
+  settings, using only the actions KDE offers, so System Settings and Intuosity always agree.
+- **Starts and stops with the tablet.** It runs only while the tablet is plugged in.
+
+## Requirements
+- Wacom Intuos4 Medium on USB (`056a:00b9`, model PTK-640). Other Intuos4 sizes are not supported yet.
+- **KDE Plasma 6** on Wayland or X11. `kwriteconfig6` comes with Plasma 6.
+- Linux with systemd and the in-kernel `wacom` driver (any recent kernel).
+- To build: Rust (via [rustup](https://rustup.rs)) and a C linker (`gcc`).
 
 ## Install
-1. Install Rust from <https://rustup.rs>, then build and install for your user:
-   ```bash
-   cargo install --path . --root ~/.local
-   ```
-2. Install the background service, which starts when the tablet is plugged in and stops when it's unplugged:
-   ```bash
-   mkdir -p ~/.config/systemd/user
-   cp packaging/intuosity@.service ~/.config/systemd/user/
-   systemctl --user daemon-reload
-   ```
-3. Install the udev rule. It gives your desktop session access to the key displays and pad, and starts the
-   service when the tablet appears:
-   ```bash
-   sudo cp packaging/70-intuosity.rules /etc/udev/rules.d/
-   sudo udevadm control --reload
-   ```
-4. Unplug and replug the tablet. The key displays now show your shortcuts.
-5. Optional: add Intuosity to your app menu:
-   ```bash
-   cp packaging/intuosity.desktop ~/.local/share/applications/
-   ```
+These steps install everything for your user. Only the udev rule (step 4) needs `sudo`.
 
-Check the service with `systemctl --user status 'intuosity@*'` and its log with `journalctl --user -u 'intuosity@*'`.
+**1. Rust and a linker**
+
+Install Rust from <https://rustup.rs>, then a linker if `cc --version` fails:
+
+| Distro | Linker |
+|---|---|
+| Fedora Kinoite / Silverblue | usually already present; otherwise build inside a toolbox (`toolbox create && toolbox enter && sudo dnf install gcc`). The finished program runs on the host. |
+| Fedora Workstation / KDE spin | `sudo dnf install gcc` |
+| Debian, Ubuntu, Kubuntu, KDE neon | `sudo apt install build-essential` |
+| Arch, EndeavourOS, Manjaro | `sudo pacman -S --needed base-devel` |
+| openSUSE Tumbleweed | `sudo zypper install gcc` |
+
+**2. Build and install the program** to `~/.local/bin`:
+```bash
+git clone https://github.com/thegrasstrainer/Intuosity.git
+cd Intuosity
+cargo install --path . --root ~/.local
+```
+
+**3. Install the background service**, which starts when the tablet is plugged in and stops when it's unplugged:
+```bash
+mkdir -p ~/.config/systemd/user
+cp packaging/intuosity@.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+```
+
+**4. Install the udev rule.** It lets your desktop session draw on the key displays and read the pad
+(not your keyboard), and it starts the service when the tablet appears:
+```bash
+sudo cp packaging/70-intuosity.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```
+
+**5. Optional: add Intuosity to your app menu.**
+```bash
+mkdir -p ~/.local/share/applications
+cp packaging/intuosity.desktop ~/.local/share/applications/
+```
+
+**6. Unplug the tablet and plug it back in.** The key displays now show your shortcuts.
+
+### Check that it works
+```bash
+intuosity status                          # tablet found? displays writable? current mappings
+systemctl --user status 'intuosity@*'     # the background service
+journalctl --user -u 'intuosity@*'        # its log
+```
+If your shell can't find `intuosity`, add `~/.local/bin` to your `PATH`. The service and the app menu
+entry work without that.
+
+### Update
+```bash
+git pull
+cargo install --path . --root ~/.local
+systemctl --user restart 'intuosity@*'
+```
+
+### Uninstall
+```bash
+cargo uninstall --root ~/.local intuosity
+rm ~/.config/systemd/user/intuosity@.service ~/.local/share/applications/intuosity.desktop
+systemctl --user daemon-reload
+sudo rm /etc/udev/rules.d/70-intuosity.rules && sudo udevadm control --reload
+rm -r ~/.config/intuosity                 # your labels (optional)
+```
+Uninstalling leaves your KDE Pad shortcuts as they are.
+
+### Troubleshooting
+- **"key displays: not writable"**: the udev rule isn't active. Repeat step 4, then replug the tablet.
+- **Labels look mirrored or upside down**: Intuosity assumes the tablet's default right-handed
+  orientation (keys on the left). Left-handed mode isn't supported yet.
+- **A shortcut does nothing**: run `intuosity status`. If it looks right, check the same button in
+  System Settings → Drawing Tablet → Pad. KWin quietly ignores key names it doesn't know.
 
 ## Settings window
 Run `intuosity gui`, or open **Intuosity** from the app menu. For each key you can:

@@ -12,7 +12,15 @@ type Res = Result<(), Box<dyn std::error::Error>>;
 const USAGE: &str = "usage:
   intuosity [status]          show the tablet and its current KDE pad mappings
   intuosity probe             press pad keys / turn the ring to see which is which
-  intuosity oled <0-7> <text> draw a centered text label on one key display";
+  intuosity oled <0-7> <text> draw a centered text label on one key display
+  intuosity set key <1-8> <action>       change a key in KDE's Pad settings (keys counted top to bottom)
+  intuosity set ring-button <action>     change the ring's center button
+      actions: default | disabled | key <shortcut> | mouse <left|right|middle> [<modifiers>]
+  intuosity set ring <1-4> <action>      change what the ring does in that ring mode
+      actions: default | disabled | scroll | keys <up-shortcut> <down-shortcut> [<threshold>]";
+
+/// How KDE shows a control with no entry ("Application defined" in its settings page).
+const DEFAULT: &str = "(default: passed to the application)";
 
 const NEED_RULE: &str = "install packaging/70-intuosity.rules (see README)";
 
@@ -22,6 +30,15 @@ fn main() -> ExitCode {
         [] | ["status"] => status(),
         ["probe"] => probe(),
         ["oled", n, text] => oled_cmd(n, text),
+        ["set", "key", n, ref action @ ..] => match n.parse::<u8>() {
+            Ok(n @ 1..=8) => set(kde::Control::Button(n), action),
+            _ => Err("key number must be 1-8".into()),
+        },
+        ["set", "ring-button", ref action @ ..] => set(kde::Control::Button(0), action),
+        ["set", "ring", m, ref action @ ..] => match m.parse::<u8>() {
+            Ok(m @ 1..=4) => set(kde::Control::Ring(m - 1), action),
+            _ => Err("ring mode must be 1-4".into()),
+        },
         _ => Err(USAGE.into()),
     };
     match result {
@@ -44,14 +61,15 @@ fn status() -> Res {
     let ring_led = std::fs::read_to_string(led.join("status_led0_select")).unwrap_or_default();
     println!("Tablet:        {} ({})", t.pad_name, t.pad_event.display());
     println!("Key displays:  {}", if writable { "writable".into() } else { format!("not writable, {NEED_RULE}") });
-    println!("Ring mode LED: {}", ring_led.trim());
-    println!("KDE pad mappings ({}):", kde::config_path().display());
-    let bindings = kde::pad_bindings(&t.pad_name)?;
-    if bindings.is_empty() {
-        println!("  (none set in System Settings → Drawing Tablet → Pad)");
+    // The ring button cycles the 4 ring modes; the lit LED (0-3) is the mode KWin applies.
+    match ring_led.trim().parse::<u8>() {
+        Ok(led) => println!("Ring mode:     {} of 4", led + 1),
+        Err(_) => println!("Ring mode:     unknown"),
     }
-    for b in bindings {
-        println!("  {:<12} {:>2}  {}", b.group, b.key, b.value);
+    println!("KDE Pad settings ({}):", kde::config_path().display());
+    let bindings = kde::pad_bindings(&t.pad_name)?;
+    for c in kde::CONTROLS {
+        println!("  {:<44} {}", c.label(), c.value(&bindings).unwrap_or(DEFAULT));
     }
     Ok(())
 }
@@ -81,7 +99,8 @@ fn probe() -> Res {
             // EV_KEY, BTN_0..BTN_9, pressed
             (1, 0x100..=0x109) if value == 1 => {
                 let n = code - 0x100;
-                println!("BTN_{n}  → KDE pad button {n}: {}", kde::button(&bindings, n).unwrap_or("(not set)"));
+                let c = kde::Control::Button(n as u8);
+                println!("BTN_{n}  {:<36} {}", c.label(), c.value(&bindings).unwrap_or(DEFAULT));
             }
             // EV_ABS, ABS_WHEEL (touch ring position; 0 when released)
             (3, 8) => println!("ring  {value}"),
@@ -96,5 +115,14 @@ fn oled_cmd(n: &str, text: &str) -> Res {
     let n: u8 = n.parse().ok().filter(|n| *n < 8).ok_or("display index must be 0-7")?;
     let t = tablet()?;
     oled::write(&t.led_dir(), n, &oled::render_text(text)?).map_err(|e| format!("cannot write key display {n}: {e}; {NEED_RULE}"))?;
+    Ok(())
+}
+
+fn set(control: kde::Control, words: &[&str]) -> Res {
+    let action = kde::parse_action(control, words)?;
+    let t = tablet()?;
+    kde::write(&t.pad_name, control, action.as_deref())?;
+    let now = kde::pad_bindings(&t.pad_name)?;
+    println!("{}: {}", control.label(), control.value(&now).unwrap_or(DEFAULT));
     Ok(())
 }

@@ -1,0 +1,10 @@
+# Intuosity: user access for the Wacom Intuos4 Medium (USB 056a:00b9, PTK-640).
+# Install: sudo cp 70-intuosity.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# Then unplug and replug the tablet.
+
+# Key display images, LED brightness, and ring LED. The kernel creates these root-only.
+# Opening them to all users only lets someone redraw labels and change brightness.
+ACTION=="bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:0000056A:000000B9", RUN+="/bin/sh -c 'chmod a+w %S%p/wacom_led/*'"
+
+# Pad buttons/ring for the logged-in user only (not keyboards). Must sort before 73-seat-late.rules.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TABLET_PAD}=="1", ATTRS{idVendor}=="056a", ATTRS{idProduct}=="00b9", TAG+="uaccess"

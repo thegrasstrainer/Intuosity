@@ -24,21 +24,30 @@ On Fedora (including Kinoite and Silverblue) you can install everything as one R
 ### Fedora: one RPM
 The RPM installs the program, the udev rule, the background service, the app menu entry and the bundled icons
 (in `/usr/share/intuosity/icons`, where **Browse…** opens), so none of the manual steps below are needed.
-It's built on Fedora 45 for x86_64 and attached to each [release](https://github.com/thegrasstrainer/Intuosity/releases).
+It comes from the [intuosity COPR repository](https://copr.fedorainfracloud.org/coprs/thegrasstrainer/intuosity/)
+(Fedora 44, 45 and rawhide, x86_64), so updates arrive with the rest of the system.
 
-On Kinoite / Silverblue, layer it and reboot:
+On Kinoite / Silverblue, add the repository once, then layer the package and reboot:
 ```bash
-rpm-ostree install https://github.com/thegrasstrainer/Intuosity/releases/latest/download/intuosity.x86_64.rpm
+sudo curl -o /etc/yum.repos.d/intuosity.repo https://copr.fedorainfracloud.org/coprs/thegrasstrainer/intuosity/repo/fedora-$(rpm -E %fedora)/thegrasstrainer-intuosity-fedora-$(rpm -E %fedora).repo
+rpm-ostree install intuosity
 systemctl reboot
 ```
 On Fedora Workstation or the KDE spin:
 ```bash
-sudo dnf install https://github.com/thegrasstrainer/Intuosity/releases/latest/download/intuosity.x86_64.rpm
+sudo dnf copr enable thegrasstrainer/intuosity
+sudo dnf install intuosity
 ```
-Unplug the tablet and plug it back in. To update to a newer release, use the same link with
-`rpm-ostree uninstall intuosity --install <link>` (then reboot) or `sudo dnf upgrade <link>`. To remove it:
-`rpm-ostree uninstall intuosity` (then reboot) or `sudo dnf remove intuosity`. If you installed with cargo before,
-remove that copy first (see [Uninstall](#uninstall)), because the service in `~/.config/systemd/user` overrides the RPM's.
+Unplug the tablet and plug it back in. Updates come with `rpm-ostree upgrade` / `sudo dnf upgrade` (or Discover).
+To remove it: `rpm-ostree uninstall intuosity` (then reboot) or `sudo dnf remove intuosity`. If you installed with
+cargo before, remove that copy first (see [Uninstall](#uninstall)), because the service in `~/.config/systemd/user`
+overrides the RPM's.
+
+Without the repository, each [release](https://github.com/thegrasstrainer/Intuosity/releases) also has the RPM
+(built on Fedora 45), which installs straight from its link, but doesn't update by itself:
+```bash
+rpm-ostree install https://github.com/thegrasstrainer/Intuosity/releases/latest/download/intuosity.x86_64.rpm
+```
 
 To build the RPM yourself, in a toolbox from a clone of this repository:
 ```bash

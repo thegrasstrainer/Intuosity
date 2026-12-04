@@ -11,6 +11,8 @@ What it adds on top of what KDE already does:
   settings, using only the actions KDE offers, so System Settings and Intuosity always agree.
 - **Starts and stops with the tablet.** It runs only while the tablet is plugged in.
 
+![The Intuosity settings window: each pad key with its KDE shortcut, its key display label, and a preview of the display](docs/screenshot.png)
+
 ## Requirements
 - Wacom Intuos4 Medium on USB (`056a:00b9`, model PTK-640). Other Intuos4 sizes are not supported yet.
 - **KDE Plasma 6** on Wayland or X11. `kwriteconfig6` comes with Plasma 6.

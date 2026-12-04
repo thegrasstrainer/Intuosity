@@ -18,6 +18,37 @@ What it adds on top of what KDE already does:
 - To build: Rust (via [rustup](https://rustup.rs)) and a C linker (`gcc`).
 
 ## Install
+On Fedora (including Kinoite and Silverblue) you can install everything as one RPM, see
+[below](#fedora-one-rpm). On other distros, use the steps under [Install with cargo](#install-with-cargo).
+
+### Fedora: one RPM
+The RPM installs the program, the udev rule, the background service, the app menu entry and the bundled icons
+(in `/usr/share/intuosity/icons`, where **Browse…** opens), so none of the manual steps below are needed.
+Build it in a toolbox. Your system stays untouched until you install the result:
+```bash
+git clone https://github.com/thegrasstrainer/Intuosity.git
+cd Intuosity
+toolbox create && toolbox enter
+sudo dnf install rpm-build cargo rust gcc systemd-rpm-macros
+mkdir -p ~/rpmbuild/SOURCES
+git archive --prefix=Intuosity-0.1.0/ -o ~/rpmbuild/SOURCES/Intuosity-0.1.0.tar.gz HEAD
+rpmbuild -ba packaging/intuosity.spec
+exit
+```
+Then install it on the host. On Kinoite / Silverblue, layer it and reboot:
+```bash
+rpm-ostree install ~/rpmbuild/RPMS/x86_64/intuosity-0.1.0-*.rpm
+systemctl reboot
+```
+On Fedora Workstation or the KDE spin:
+```bash
+sudo dnf install ~/rpmbuild/RPMS/x86_64/intuosity-0.1.0-*.rpm
+```
+Unplug the tablet and plug it back in. To remove it: `rpm-ostree uninstall intuosity` (then reboot) or
+`sudo dnf remove intuosity`. If you installed with cargo before, remove that copy first (see [Uninstall](#uninstall)),
+because the service in `~/.config/systemd/user` overrides the RPM's.
+
+### Install with cargo
 These steps install everything for your user. Only the udev rule (step 4) needs `sudo`.
 
 **1. Rust and a linker**

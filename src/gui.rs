@@ -420,6 +420,7 @@ fn pick_png(current: &str, ctx: egui::Context) -> mpsc::Receiver<Option<PathBuf>
         .parent()
         .filter(|d| d.is_dir())
         .map(PathBuf::from)
+        .or_else(bundled_icons_dir)
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -431,6 +432,16 @@ fn pick_png(current: &str, ctx: egui::Context) -> mpsc::Receiver<Option<PathBuf>
         ctx.request_repaint();
     });
     rx
+}
+
+/// The icons a package installed (`/usr/share/intuosity/icons` from the RPM), found through `XDG_DATA_DIRS`.
+fn bundled_icons_dir() -> Option<PathBuf> {
+    let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty());
+    dirs.as_deref()
+        .unwrap_or("/usr/local/share:/usr/share") // the XDG spec's default
+        .split(':')
+        .map(|d| PathBuf::from(d).join("intuosity/icons"))
+        .find(|d| d.is_dir())
 }
 
 /// The edited action in KDE's stored form, for the preview text (best effort while typing).
